@@ -14,9 +14,17 @@ import {
   loadTechnicians,
   loadPendingTechnicians,
   approveTechnician,
+  setFinalBillAndComplete,
+  recordDemoPayment,
+  loadRequestRating,
+  submitTechnicianRating,
+  loadTechnicianRatings,
   type ServiceRequest,
   type Technician,
-  type UserRole
+  type UserRole,
+  type PaymentMethod,
+  type Diagnosis,
+  type TechnicianRating
 } from '@/lib/service-data'
 
 const ADMIN_EMAIL = '2k4shivanishukla@gmail.com'
@@ -27,6 +35,14 @@ const categories = [
   'Washing Machine Repair',
   'Plumbing',
   'Electrical Repair'
+]
+
+const MAX_PHOTO_SIZE = 5 * 1024 * 1024
+
+const ALLOWED_PHOTO_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp'
 ]
 
 type Portal = 'admin' | 'customer' | 'technician'
@@ -79,6 +95,224 @@ function MapPreview({ lat, lon }: { lat: number; lon: number }) {
   )
 }
 
+/* Reusable AI diagnosis display for all three portals. */
+function DiagnosisPanel({
+  diagnosis,
+  compact = false
+}: {
+  diagnosis: Diagnosis
+  compact?: boolean
+}) {
+  const sectionClass = 'mt-4 rounded-xl bg-white/80 p-3'
+  const headingClass = 'text-xs font-bold uppercase tracking-wide text-slate-700'
+  const unavailable = diagnosis.unavailable === true
+
+  return (
+    <div className="mt-4 rounded-xl border border-cyan-200 bg-cyan-50 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-bold text-cyan-950">
+          {unavailable
+            ? 'PRELIMINARY DIAGNOSIS'
+            : diagnosis.simulated
+              ? 'PRELIMINARY SIMULATED DIAGNOSIS'
+              : 'AI-POWERED PRELIMINARY DIAGNOSIS'}
+        </p>
+
+        <span className={`rounded-full px-3 py-1 text-[10px] font-bold ${
+          unavailable
+            ? 'bg-amber-100 text-amber-800'
+            : diagnosis.simulated
+              ? 'bg-amber-100 text-amber-800'
+              : 'bg-emerald-100 text-emerald-800'
+        }`}>
+          {unavailable
+            ? 'AI diagnosis unavailable'
+            : diagnosis.simulated
+              ? 'Fallback data'
+              : 'AI generated'}
+        </span>
+      </div>
+
+      <p className="mt-3 text-base font-bold text-[#102a43]">
+        {diagnosis.likelyFault || 'Pending technician inspection'}
+      </p>
+
+      <p className="mt-2 text-sm leading-6 text-slate-700">
+        {diagnosis.summary || 'No diagnosis summary available.'}
+      </p>
+
+      {!unavailable && (
+        <div className="mt-3 flex flex-wrap gap-3 text-xs text-slate-700">
+          <span>
+            Confidence estimate: <b>{diagnosis.confidence}%</b>
+          </span>
+          <span>
+            Complexity: <b>{diagnosis.complexity}</b>
+          </span>
+          <span>
+            First-time fix estimate: <b>{diagnosis.firstTimeFix.probability}%</b>
+          </span>
+        </div>
+      )}
+
+      {!compact && (
+        <>
+          {!unavailable && diagnosis.alternativeCauses?.length > 0 && (
+            <div className={sectionClass}>
+              <p className={headingClass}>Other possible causes</p>
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700">
+                {diagnosis.alternativeCauses.map((item, index) => (
+                  <li key={index}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {!unavailable && diagnosis.diagnosticSteps?.length > 0 && (
+            <div className={sectionClass}>
+              <p className={headingClass}>Recommended diagnostic steps</p>
+              <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-slate-700">
+                {diagnosis.diagnosticSteps.map((item, index) => (
+                  <li key={index}>{item}</li>
+                ))}
+              </ol>
+            </div>
+          )}
+
+          {diagnosis.safetyPrecautions?.length > 0 && (
+            <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3">
+              <p className="text-xs font-bold uppercase tracking-wide text-amber-900">
+                Safety precautions
+              </p>
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-amber-950">
+                {diagnosis.safetyPrecautions.map((item, index) => (
+                  <li key={index}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {!unavailable && diagnosis.questions?.length > 0 && (
+            <div className={sectionClass}>
+              <p className={headingClass}>Follow-up questions</p>
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700">
+                {diagnosis.questions.map((item, index) => (
+                  <li key={index}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {!unavailable && (
+            <div className={sectionClass}>
+              <p className={headingClass}>Technician recommendations</p>
+
+              {diagnosis.recommendation?.skills?.length > 0 && (
+                <div className="mt-3">
+                  <p className="text-xs font-semibold text-slate-600">Required skills</p>
+                  <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-700">
+                    {diagnosis.recommendation.skills.map((item, index) => (
+                      <li key={index}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {diagnosis.recommendation?.tools?.length > 0 && (
+                <div className="mt-3">
+                  <p className="text-xs font-semibold text-slate-600">Likely tools</p>
+                  <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-700">
+                    {diagnosis.recommendation.tools.map((item, index) => (
+                      <li key={index}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {diagnosis.recommendation?.parts?.length > 0 && (
+                <div className="mt-3">
+                  <p className="text-xs font-semibold text-slate-600">Potential parts</p>
+                  <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-700">
+                    {diagnosis.recommendation.parts.map((item, index) => (
+                      <li key={index}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+
+          <p className="mt-4 text-[11px] leading-5 text-slate-500">
+            {unavailable
+              ? 'AI diagnosis is currently unavailable. Your repair request has been submitted successfully. A qualified technician will inspect the appliance and confirm the actual fault before repair or replacement.'
+              : 'AI diagnosis is preliminary and may be inaccurate. Confidence and first-time-fix figures are estimates, not verified statistics. A qualified technician must inspect the appliance and confirm the actual fault before repair or replacement.'}
+          </p>
+        </>
+      )}
+    </div>
+  )
+}
+
+/* Reusable star display. */
+function RatingStars({ rating, size = 'text-xl' }: { rating: number; size?: string }) {
+  return (
+    <span className={`${size} tracking-wide text-amber-500`} aria-label={`${rating} out of 5 stars`}>
+      {'★'.repeat(Math.max(0, Math.min(5, Math.round(rating))))}
+      <span className="text-slate-200">{'★'.repeat(5 - Math.max(0, Math.min(5, Math.round(rating))))}</span>
+    </span>
+  )
+}
+
+/* Technician rating summary and customer feedback. */
+function TechnicianRatingPanel({ ratings }: { ratings: TechnicianRating[] }) {
+  const average = ratings.length
+    ? ratings.reduce((total, item) => total + item.rating, 0) / ratings.length
+    : 0
+
+  return (
+    <section className="mb-5 rounded-2xl border border-amber-200 bg-white p-5">
+      <h2 className="text-lg font-bold text-[#102a43]">My customer ratings</h2>
+      <p className="mt-1 text-xs text-slate-500">Ratings submitted by customers after completed jobs.</p>
+
+      <div className="mt-4 flex flex-wrap items-center gap-5 rounded-xl bg-amber-50 p-4">
+        <div>
+          <p className="text-3xl font-bold text-[#102a43]">
+            {ratings.length ? average.toFixed(1) : '—'}
+            <span className="ml-1 text-base text-slate-500">/ 5</span>
+          </p>
+          <RatingStars rating={average} size="text-lg" />
+        </div>
+        <div>
+          <p className="text-2xl font-bold text-[#102a43]">{ratings.length}</p>
+          <p className="text-xs text-slate-500">Total reviews</p>
+        </div>
+      </div>
+
+      {ratings.length === 0 ? (
+        <p className="mt-4 rounded-xl border border-dashed p-5 text-center text-sm text-slate-500">
+          You haven't received any customer ratings yet. Ratings will appear here after customers review completed jobs.
+        </p>
+      ) : (
+        <div className="mt-4 space-y-3">
+          {ratings.map(item => (
+            <article key={item.id} className="rounded-xl border p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <RatingStars rating={item.rating} size="text-base" />
+                <span className="text-[11px] text-slate-400">
+                  {new Date(item.createdAt).toLocaleDateString()}
+                </span>
+              </div>
+              <p className="mt-2 text-sm text-slate-700">
+                {item.review?.trim() || 'Customer did not leave a written review.'}
+              </p>
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
 function Layout({ profile, children }: any) {
   const router = useRouter()
 
@@ -86,7 +320,7 @@ function Layout({ profile, children }: any) {
     profile.role === 'Customer'
       ? [['My requests', '/customer/requests'], ['New request', '/customer/new-request']]
       : profile.role === 'Technician'
-        ? [['Available requests & My jobs', '/technician']]
+        ? [['Available requests', '/technician'], ['My accepted jobs', '/technician/jobs']]
         : [['All requests', '/analytics'], ['Technician approvals', '/admin/approvals']]
 
   async function logout() {
@@ -121,7 +355,7 @@ function Layout({ profile, children }: any) {
       </div>
 
       <footer className="border-t bg-white px-5 py-5 text-center text-xs text-slate-400">
-        ServiceSense AI · Academic capstone demonstration · Simulated diagnosis
+        ServiceSense AI · Academic capstone demonstration · Gemini AI-assisted preliminary diagnosis
       </footer>
     </div>
   )
@@ -352,21 +586,26 @@ function Pending() {
 
 function RequestList({ requests }: { requests: ServiceRequest[] }) {
   return (
-    <section className="rounded-2xl border bg-white p-5">
-      <h2 className="mb-4 text-lg font-bold text-[#102a43]">Service requests</h2>
+    <section>
+      <div className="mb-5">
+        <h1 className="text-2xl font-bold text-[#102a43]">My requests</h1>
+        <p className="mt-1 text-sm text-slate-500">Track the status of your service requests.</p>
+      </div>
       {requests.length === 0
-        ? <p className="py-8 text-center text-sm text-slate-500">No requests found.</p>
-        : <div className="space-y-3">
+        ? <div className="rounded-2xl border bg-white p-8 text-center text-sm text-slate-500">You haven't submitted any requests yet.</div>
+        : <div className="grid gap-3 sm:grid-cols-2">
           {requests.map(r => (
-            <Link key={r.id} href={`/customer/requests/${r.id}`} className="block rounded-xl border p-4 hover:bg-slate-50">
-              <div className="flex flex-wrap justify-between gap-2">
-                <b className="text-sm text-cyan-800">{r.category}</b>
-                <span className="rounded-full bg-cyan-50 px-3 py-1 text-xs">{r.status}</span>
+            <article key={r.id} className="rounded-2xl border bg-white p-4 shadow-sm">
+              <div className="flex items-start justify-between gap-3">
+                <h2 className="text-sm font-bold text-[#102a43]">{r.category}</h2>
+                <span className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold ${r.status === 'Completed' ? 'bg-emerald-50 text-emerald-700' : 'bg-cyan-50 text-cyan-800'}`}>
+                  {r.status === 'Completed' ? 'Completed' : 'In progress'}
+                </span>
               </div>
-              <p className="mt-2 text-xs text-slate-500">{r.description}</p>
-              <p className="mt-2 text-xs text-slate-500">Service address: {r.customerAddress || 'Not provided'}</p>
-              <p className="mt-2 text-[10px] text-slate-400">{new Date(r.submittedAt).toLocaleString()}</p>
-            </Link>
+              <Link href={`/customer/requests/${r.id}`} className="mt-4 inline-flex text-xs font-bold text-cyan-700 hover:text-cyan-900">
+                View more →
+              </Link>
+            </article>
           ))}
         </div>}
     </section>
@@ -383,6 +622,41 @@ function CustomerHome({ profile, requests, refresh }: any) {
   const [locating, setLocating] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+
+  const [selectedPhoto, setSelectedPhoto] = useState<File | null>(null)
+  const [photoPreview, setPhotoPreview] = useState('')
+
+  useEffect(() => {
+    return () => {
+      if (photoPreview) URL.revokeObjectURL(photoPreview)
+    }
+  }, [photoPreview])
+
+  function handlePhotoChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    if (!ALLOWED_PHOTO_TYPES.includes(file.type)) {
+      setMessage('Please select a JPG, PNG or WEBP photo.')
+      e.target.value = ''
+      return
+    }
+
+    if (file.size > MAX_PHOTO_SIZE) {
+      setMessage('Photo size must not exceed 5 MB.')
+      e.target.value = ''
+      return
+    }
+
+    setMessage('')
+    setSelectedPhoto(file)
+    setPhotoPreview(URL.createObjectURL(file))
+  }
+
+  function removePhoto() {
+    setSelectedPhoto(null)
+    setPhotoPreview('')
+  }
 
   async function locateAddress() {
     if (!address.trim()) {
@@ -478,7 +752,8 @@ function CustomerHome({ profile, requests, refresh }: any) {
         description,
         customerAddress: address,
         customerLatitude: latitude,
-        customerLongitude: longitude
+        customerLongitude: longitude,
+        photo: selectedPhoto
       })
 
       await refresh()
@@ -529,6 +804,37 @@ function CustomerHome({ profile, requests, refresh }: any) {
             <textarea required minLength={12} value={description} onChange={e => setDescription(e.target.value)} rows={4} className="mt-2 w-full rounded-xl border p-3 text-sm" placeholder="Describe the issue, symptoms and when it started..." />
           </label>
 
+          <div className="rounded-xl border border-dashed border-cyan-300 bg-cyan-50/50 p-4">
+            <label className="block text-xs font-bold text-[#102a43]">
+              Appliance photo (optional)
+              <span className="mt-1 block font-normal text-slate-500">
+                Upload a photo to help Gemini AI analyse the visible issue.
+              </span>
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={handlePhotoChange}
+                disabled={busy}
+                className="mt-3 block w-full cursor-pointer text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#102a43] file:px-4 file:py-2 file:text-xs file:font-semibold file:text-white"
+              />
+            </label>
+
+            <p className="mt-2 text-[11px] text-slate-500">
+              Supported formats: JPG, PNG, WEBP · Maximum size: 5 MB
+            </p>
+
+            {photoPreview && (
+              <div className="mt-4 rounded-xl border bg-white p-3">
+                <p className="mb-2 text-xs font-semibold text-slate-700">Selected photo preview</p>
+                <img src={photoPreview} alt="Selected appliance preview" className="max-h-64 w-full rounded-lg object-contain" />
+                <p className="mt-2 break-all text-xs text-slate-500">{selectedPhoto?.name}</p>
+                <button type="button" onClick={removePhoto} disabled={busy} className="mt-3 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50">
+                  Remove photo
+                </button>
+              </div>
+            )}
+          </div>
+
           <div>
             <label className="block text-xs font-semibold">
               Complete service address
@@ -566,18 +872,102 @@ function CustomerHome({ profile, requests, refresh }: any) {
           {message && <p className="rounded-lg bg-cyan-50 p-3 text-xs text-cyan-900">{message}</p>}
 
           <Button type="submit" disabled={busy || latitude === null || longitude === null}>
-            {busy ? 'Submitting...' : 'Submit service request'}
+            {busy
+              ? selectedPhoto ? 'Uploading photo & submitting...' : 'Submitting...'
+              : 'Submit service request'}
           </Button>
         </form>
       </section>
-
-      <RequestList requests={requests} />
     </>
   )
 }
 
-function RequestDetails({ request }: { request?: ServiceRequest }) {
+function RequestDetails({ request, refresh }: { request?: ServiceRequest; refresh: () => Promise<void> }) {
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI')
+  const [paying, setPaying] = useState(false)
+  const [paymentMessage, setPaymentMessage] = useState('')
+
+  const [existingRating, setExistingRating] = useState<TechnicianRating | null>(null)
+  const [ratingValue, setRatingValue] = useState(0)
+  const [review, setReview] = useState('')
+  const [ratingLoading, setRatingLoading] = useState(false)
+  const [ratingSubmitting, setRatingSubmitting] = useState(false)
+  const [ratingMessage, setRatingMessage] = useState('')
+
+  useEffect(() => {
+    let active = true
+
+    async function fetchRating() {
+      if (!request || request.status !== 'Completed' || !request.assignment?.technicianId) {
+        setExistingRating(null)
+        return
+      }
+
+      setRatingLoading(true)
+      try {
+        const result = await loadRequestRating(request.id)
+        if (active) setExistingRating(result)
+      } catch (error) {
+        if (active) {
+          setRatingMessage(error instanceof Error ? error.message : 'Could not load rating.')
+        }
+      } finally {
+        if (active) setRatingLoading(false)
+      }
+    }
+
+    fetchRating()
+    return () => { active = false }
+  }, [request?.id, request?.status, request?.assignment?.technicianId])
+
+  async function submitRating() {
+    if (!request || ratingValue < 1 || ratingValue > 5) {
+      setRatingMessage('Please select a rating from 1 to 5 stars.')
+      return
+    }
+
+    setRatingSubmitting(true)
+    setRatingMessage('')
+
+    try {
+      await submitTechnicianRating(request.id, ratingValue, review)
+      const savedRating = await loadRequestRating(request.id)
+      setExistingRating(savedRating)
+      setRatingMessage('Thank you! Your technician rating has been submitted.')
+      await refresh()
+    } catch (error) {
+      setRatingMessage(error instanceof Error ? error.message : 'Could not submit your rating.')
+    } finally {
+      setRatingSubmitting(false)
+    }
+  }
+
+  async function payDemoBill() {
+    if (!request) return
+    setPaying(true)
+    setPaymentMessage('')
+    try {
+      const reference = `DEMO-${Date.now()}`
+      await recordDemoPayment(request.id, paymentMethod, reference)
+      await refresh()
+      setPaymentMessage(`Demo payment successful. Reference: ${reference}`)
+    } catch (error) {
+      setPaymentMessage(error instanceof Error ? error.message : 'Demo payment could not be recorded.')
+    } finally {
+      setPaying(false)
+    }
+  }
+
   if (!request) return <p className="rounded-xl border bg-white p-6">Request not found.</p>
+
+  const hasCostEstimate =
+    request.estimatedCostMin !== null ||
+    request.estimatedCostMax !== null ||
+    request.estimatedPartsCost !== null ||
+    request.estimatedLabourCost !== null
+
+  const formatRupees = (amount: number) =>
+    `₹${amount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`
 
   return (
     <section className="rounded-2xl border bg-white p-6">
@@ -586,12 +976,49 @@ function RequestDetails({ request }: { request?: ServiceRequest }) {
       <p className="mt-2 text-xs text-slate-500">Request ID: {request.id}</p>
       <p className="mt-3 text-sm text-slate-600">{request.description}</p>
 
-      <div className="mt-5 rounded-xl bg-cyan-50 p-4">
-        <p className="text-xs font-bold text-cyan-900">SIMULATED DIAGNOSIS</p>
-        <p className="mt-2 text-sm font-semibold">{request.diagnosis.likelyFault}</p>
-        <p className="mt-2 text-xs text-slate-600">{request.diagnosis.summary}</p>
-        <p className="mt-3 text-xs">Confidence: {request.diagnosis.confidence}% · FTF estimate: {request.diagnosis.firstTimeFix.probability}% demo</p>
-      </div>
+      <DiagnosisPanel diagnosis={request.diagnosis} />
+
+      {hasCostEstimate && (
+        <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-5">
+          <p className="text-xs font-bold uppercase tracking-wide text-emerald-800">Repair Cost Estimation</p>
+          <p className="mt-3 text-sm text-slate-600">Estimated total repair cost</p>
+
+          {request.estimatedCostMin !== null && request.estimatedCostMax !== null ? (
+            <p className="mt-1 text-3xl font-bold text-[#102a43]">
+              {formatRupees(request.estimatedCostMin)} – {formatRupees(request.estimatedCostMax)}
+            </p>
+          ) : (
+            <p className="mt-1 text-2xl font-bold text-[#102a43]">
+              {request.estimatedCostMin !== null
+                ? formatRupees(request.estimatedCostMin)
+                : request.estimatedCostMax !== null
+                  ? formatRupees(request.estimatedCostMax)
+                  : 'Not available'}
+            </p>
+          )}
+
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <div className="rounded-lg bg-white p-3">
+              <p className="text-xs text-slate-500">Estimated parts cost</p>
+              <p className="mt-1 text-lg font-bold text-[#102a43]">
+                {request.estimatedPartsCost !== null ? formatRupees(request.estimatedPartsCost) : 'Not available'}
+              </p>
+            </div>
+            <div className="rounded-lg bg-white p-3">
+              <p className="text-xs text-slate-500">Estimated labour cost</p>
+              <p className="mt-1 text-lg font-bold text-[#102a43]">
+                {request.estimatedLabourCost !== null ? formatRupees(request.estimatedLabourCost) : 'Not available'}
+              </p>
+            </div>
+          </div>
+
+          <p className="mt-4 text-xs leading-5 text-slate-600">
+            This is a preliminary estimate based on an illustrative sample dataset.
+            The actual repair cost may vary after technician inspection. The final
+            repair bill will be confirmed after the work is assessed.
+          </p>
+        </div>
+      )}
 
       <div className="mt-5">
         <p className="text-sm font-bold">Service location</p>
@@ -602,6 +1029,122 @@ function RequestDetails({ request }: { request?: ServiceRequest }) {
       </div>
 
       <p className="mt-5 text-sm">Status: <b>{request.status}</b></p>
+
+      {request.status === 'Completed' && request.assignment?.technicianId && (
+        <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-5">
+          <h2 className="text-lg font-bold text-[#102a43]">Rate your technician</h2>
+          <p className="mt-1 text-xs text-slate-600">
+            Share your experience to help other customers make informed decisions.
+          </p>
+
+          {ratingLoading ? (
+            <p className="mt-4 text-sm text-slate-500">Loading your rating...</p>
+          ) : existingRating ? (
+            <div className="mt-4 rounded-xl bg-white p-4">
+              <p className="text-xs font-bold text-emerald-700">Your rating has been submitted</p>
+              <div className="mt-2">
+                <RatingStars rating={existingRating.rating} size="text-2xl" />
+              </div>
+              <p className="mt-2 text-sm text-slate-700">
+                {existingRating.review?.trim() || 'No written review added.'}
+              </p>
+              <p className="mt-2 text-[11px] text-slate-400">
+                Submitted {new Date(existingRating.createdAt).toLocaleDateString()}
+              </p>
+            </div>
+          ) : (
+            <>
+              <p className="mt-4 text-sm font-semibold text-slate-700">How was the service?</p>
+              <div className="mt-2 flex items-center gap-2" role="radiogroup" aria-label="Technician rating">
+                {[1, 2, 3, 4, 5].map(value => (
+                  <button
+                    key={value}
+                    type="button"
+                    disabled={ratingSubmitting}
+                    onClick={() => setRatingValue(value)}
+                    aria-label={`${value} stars`}
+                    aria-pressed={ratingValue === value}
+                    className={`text-3xl transition hover:scale-110 disabled:opacity-50 ${
+                      value <= ratingValue ? 'text-amber-500' : 'text-slate-300'
+                    }`}
+                  >
+                    ★
+                  </button>
+                ))}
+                <span className="ml-2 text-xs font-semibold text-slate-600">
+                  {ratingValue ? `${ratingValue}/5` : 'Select stars'}
+                </span>
+              </div>
+
+              <label className="mt-4 block text-xs font-semibold text-slate-700">
+                Written review (optional)
+                <textarea
+                  rows={3}
+                  maxLength={500}
+                  value={review}
+                  onChange={e => setReview(e.target.value)}
+                  placeholder="Tell us about your service experience..."
+                  className="mt-2 w-full rounded-xl border bg-white p-3 text-sm"
+                  disabled={ratingSubmitting}
+                />
+              </label>
+
+              <button
+                type="button"
+                onClick={submitRating}
+                disabled={ratingSubmitting || ratingValue === 0}
+                className="mt-3 rounded-xl bg-[#102a43] px-5 py-3 text-sm font-bold text-white disabled:opacity-50"
+              >
+                {ratingSubmitting ? 'Submitting rating...' : 'Submit rating'}
+              </button>
+            </>
+          )}
+
+          {ratingMessage && (
+            <p className="mt-3 rounded-lg bg-white p-3 text-xs text-slate-700">{ratingMessage}</p>
+          )}
+        </div>
+      )}
+
+      {request.status === 'Completed' && request.finalBillAmount !== null && (
+        <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-5">
+          <p className="text-sm font-bold text-emerald-900">Final repair bill</p>
+          <p className="mt-2 text-3xl font-bold text-[#102a43]">
+            ₹{request.finalBillAmount.toLocaleString('en-IN')}
+          </p>
+          {request.paymentStatus === 'paid' ? (
+            <div className="mt-3 rounded-lg bg-white p-3 text-sm text-emerald-800">
+              <b>Payment status: Paid (Demo)</b>
+              <p className="mt-1 text-xs">Method: {request.paymentMethod || 'Not available'}</p>
+              <p className="text-xs">Reference: {request.paymentReference || 'Not available'}</p>
+              {request.paidAt && <p className="text-xs">Paid at: {new Date(request.paidAt).toLocaleString()}</p>}
+            </div>
+          ) : (
+            <>
+              <p className="mt-2 text-xs text-slate-600">Choose a demo payment method. No real money will be transferred.</p>
+              <select
+                value={paymentMethod}
+                onChange={e => setPaymentMethod(e.target.value as PaymentMethod)}
+                className="mt-3 h-11 w-full rounded-xl border bg-white px-3 text-sm"
+              >
+                <option value="UPI">UPI</option>
+                <option value="Card">Card</option>
+                <option value="Net Banking">Net Banking</option>
+              </select>
+              <button
+                type="button"
+                disabled={paying}
+                onClick={payDemoBill}
+                className="mt-3 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-bold text-white disabled:opacity-50"
+              >
+                {paying ? 'Processing demo payment...' : 'Pay Now (Demo)'}
+              </button>
+            </>
+          )}
+          {paymentMessage && <p className="mt-3 rounded-lg bg-white p-3 text-xs text-slate-700">{paymentMessage}</p>}
+          <p className="mt-3 text-[11px] text-slate-500">Academic demo only — this is a simulated payment, not a real payment gateway.</p>
+        </div>
+      )}
     </section>
   )
 }
@@ -619,11 +1162,46 @@ function distanceKm(lat1: number, lon1: number, lat2: number, lon2: number) {
   return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
 }
 
-function TechnicianHome({ requests, refresh, profile }: any) {
+function TechnicianHome({ requests, refresh, profile, view = 'available' }: any) {
   const [busyId, setBusyId] = useState('')
   const [message, setMessage] = useState('')
   const [techLocation, setTechLocation] = useState<{ lat: number; lon: number } | null>(null)
   const [locationMessage, setLocationMessage] = useState('')
+  const [finalBills, setFinalBills] = useState<Record<string, string>>({})
+  const [myRatings, setMyRatings] = useState<TechnicianRating[]>([])
+  const [ratingsLoading, setRatingsLoading] = useState(false)
+  const [ratingsError, setRatingsError] = useState('')
+
+  const [jobsView, setJobsView] = useState<'active' | 'completed' | null>(
+    view === 'jobs' ? 'active' : null
+  )
+
+  useEffect(() => {
+    setJobsView(view === 'jobs' ? 'active' : null)
+  }, [view])
+
+  useEffect(() => {
+    let active = true
+
+    async function fetchMyRatings() {
+      setRatingsLoading(true)
+      setRatingsError('')
+
+      try {
+        const result = await loadTechnicianRatings(profile.id)
+        if (active) setMyRatings(result)
+      } catch (error) {
+        if (active) {
+          setRatingsError(error instanceof Error ? error.message : 'Could not load ratings.')
+        }
+      } finally {
+        if (active) setRatingsLoading(false)
+      }
+    }
+
+    if (profile?.id) fetchMyRatings()
+    return () => { active = false }
+  }, [profile?.id, requests])
 
   useEffect(() => {
     if (!navigator.geolocation) {
@@ -660,6 +1238,28 @@ function TechnicianHome({ requests, refresh, profile }: any) {
   const assigned = requests.filter((r: ServiceRequest) =>
     r.assignment?.technicianId === profile.id
   )
+
+  const activeJobs = assigned.filter((r: ServiceRequest) =>
+    r.status !== 'Completed'
+  )
+
+  const completedJobs = assigned.filter((r: ServiceRequest) =>
+    r.status === 'Completed'
+  )
+
+  const displayedJobs =
+    jobsView === 'completed' ? completedJobs : activeJobs
+
+  function openJobsList(type: 'active' | 'completed') {
+    setJobsView(type)
+
+    window.setTimeout(() => {
+      document.getElementById('accepted-jobs')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start'
+      })
+    }, 50)
+  }
 
   async function accept(request: ServiceRequest) {
     setBusyId(request.id)
@@ -699,6 +1299,27 @@ function TechnicianHome({ requests, refresh, profile }: any) {
     }
   }
 
+  async function completeJob(request: ServiceRequest) {
+    const amount = Number(finalBills[request.id])
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setMessage('Please enter a valid final bill amount greater than zero.')
+      return
+    }
+
+    setBusyId(request.id)
+    setMessage('')
+    try {
+      await setFinalBillAndComplete(request.id, amount)
+      await refresh()
+      setMessage('Job marked completed. Final bill is now visible to the customer.')
+      setFinalBills(old => ({ ...old, [request.id]: '' }))
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not complete this job.')
+    } finally {
+      setBusyId('')
+    }
+  }
+
   async function changeStatus(request: ServiceRequest, status: ServiceRequest['status']) {
     setBusyId(request.id)
     setMessage('')
@@ -718,25 +1339,59 @@ function TechnicianHome({ requests, refresh, profile }: any) {
     <>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-[#102a43]">Technician dashboard</h1>
-          <p className="mt-1 text-sm text-slate-500">Discover service requests and choose the jobs you want to accept.</p>
+          <h1 className="text-2xl font-bold text-[#102a43]">
+            {view === 'jobs' ? 'My accepted jobs' : 'Technician dashboard'}
+          </h1>
+          <p className="mt-1 text-sm text-slate-500">
+            {view === 'jobs'
+              ? 'Manage the service requests you have accepted.'
+              : 'Discover service requests and choose the jobs you want to accept.'}
+          </p>
         </div>
         <span className="rounded-full bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">Approved technician</span>
       </div>
+
+      {view === 'jobs' && (
+        <>
+          {ratingsLoading ? (
+            <div className="mb-5 rounded-xl border bg-white p-4 text-sm text-slate-500">Loading your ratings...</div>
+          ) : ratingsError ? (
+            <div className="mb-5 rounded-xl border border-rose-200 bg-white p-4 text-xs text-rose-700">{ratingsError}</div>
+          ) : (
+            <TechnicianRatingPanel ratings={myRatings} />
+          )}
+        </>
+      )}
 
       <div className="mb-5 grid gap-3 sm:grid-cols-3">
         <div className="rounded-2xl border bg-white p-5">
           <p className="text-xs text-slate-500">Available requests</p>
           <p className="mt-2 text-3xl font-bold text-[#102a43]">{available.length}</p>
         </div>
-        <div className="rounded-2xl border bg-white p-5">
+
+        <button
+          type="button"
+          onClick={() => openJobsList('active')}
+          className={`rounded-2xl border p-5 text-left transition hover:border-cyan-400 hover:bg-cyan-50 ${
+            jobsView === 'active' ? 'border-cyan-400 bg-cyan-50 shadow-sm' : 'bg-white'
+          }`}
+        >
           <p className="text-xs text-slate-500">My active jobs</p>
-          <p className="mt-2 text-3xl font-bold text-[#102a43]">{assigned.filter((r: ServiceRequest) => r.status !== 'Completed').length}</p>
-        </div>
-        <div className="rounded-2xl border bg-white p-5">
+          <p className="mt-2 text-3xl font-bold text-[#102a43]">{activeJobs.length}</p>
+          <p className="mt-2 text-xs font-semibold text-cyan-700">Click to view active jobs →</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openJobsList('completed')}
+          className={`rounded-2xl border p-5 text-left transition hover:border-emerald-400 hover:bg-emerald-50 ${
+            jobsView === 'completed' ? 'border-emerald-400 bg-emerald-50 shadow-sm' : 'bg-white'
+          }`}
+        >
           <p className="text-xs text-slate-500">Completed jobs</p>
-          <p className="mt-2 text-3xl font-bold text-[#102a43]">{assigned.filter((r: ServiceRequest) => r.status === 'Completed').length}</p>
-        </div>
+          <p className="mt-2 text-3xl font-bold text-[#102a43]">{completedJobs.length}</p>
+          <p className="mt-2 text-xs font-semibold text-emerald-700">Click to view completed jobs →</p>
+        </button>
       </div>
 
       <div className="mb-5 rounded-xl border bg-white p-3 text-xs text-slate-600">
@@ -746,7 +1401,7 @@ function TechnicianHome({ requests, refresh, profile }: any) {
 
       {message && <p className="mb-4 rounded-lg bg-cyan-50 p-3 text-xs text-cyan-900">{message}</p>}
 
-      <section className="mb-7">
+      {view === 'available' && <section className="mb-7">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-xl font-bold text-[#102a43]">Available service requests</h2>
           <span className="rounded-full bg-cyan-50 px-3 py-1 text-xs font-bold text-cyan-800">{available.length} new</span>
@@ -797,9 +1452,39 @@ function TechnicianHome({ requests, refresh, profile }: any) {
                       </div>
                     )}
 
-                    <div className="mt-4 rounded-xl bg-cyan-50 p-3 text-xs">
-                      <b>Suggested diagnosis:</b> {r.diagnosis.likelyFault}
-                      <p className="mt-1 text-slate-600">Diagnosis confidence: {r.diagnosis.confidence}% · Demo estimate</p>
+                    <DiagnosisPanel diagnosis={r.diagnosis} />
+
+                    <div className="mt-4 rounded-xl border border-cyan-100 bg-cyan-50 p-4">
+                      <p className="text-sm font-bold text-cyan-900">Repair Cost Estimation</p>
+                      {r.estimatedCostMin !== null && r.estimatedCostMax !== null ? (
+                        <>
+                          <p className="mt-3 text-xs text-slate-600">Estimated total repair cost</p>
+                          <p className="mt-1 text-xl font-bold text-[#102a43]">
+                            ₹{r.estimatedCostMin.toLocaleString('en-IN')} – ₹{r.estimatedCostMax.toLocaleString('en-IN')}
+                          </p>
+                          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                            <div className="rounded-lg bg-white p-3">
+                              <p className="text-xs text-slate-500">Estimated parts cost</p>
+                              <p className="mt-1 font-bold text-[#102a43]">
+                                {r.estimatedPartsCost !== null ? `₹${r.estimatedPartsCost.toLocaleString('en-IN')}` : 'Not available'}
+                              </p>
+                            </div>
+                            <div className="rounded-lg bg-white p-3">
+                              <p className="text-xs text-slate-500">Estimated labour cost</p>
+                              <p className="mt-1 font-bold text-[#102a43]">
+                                {r.estimatedLabourCost !== null ? `₹${r.estimatedLabourCost.toLocaleString('en-IN')}` : 'Not available'}
+                              </p>
+                            </div>
+                          </div>
+                          <p className="mt-3 text-xs leading-relaxed text-slate-600">
+                            Preliminary estimate based on an illustrative sample dataset.
+                            Actual cost may vary after technician inspection. Final bill
+                            will be confirmed after the repair assessment.
+                          </p>
+                        </>
+                      ) : (
+                        <p className="mt-2 text-xs text-slate-600">Cost estimate unavailable for this request.</p>
+                      )}
                     </div>
 
                     <div className="mt-5 flex flex-wrap gap-3">
@@ -822,53 +1507,143 @@ function TechnicianHome({ requests, refresh, profile }: any) {
                 )
               })}
             </div>}
-      </section>
+      </section>}
 
-      <section>
-        <h2 className="mb-4 text-xl font-bold text-[#102a43]">My accepted jobs</h2>
+      {jobsView !== null && (
+        <section id="accepted-jobs" className="scroll-mt-6">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-bold text-[#102a43]">
+                {jobsView === 'active' ? 'My active jobs' : 'My completed jobs'}
+              </h2>
+              <p className="mt-1 text-xs text-slate-500">
+                {jobsView === 'active'
+                  ? 'Jobs you have accepted that are not completed yet.'
+                  : 'Your successfully completed service jobs.'}
+              </p>
+            </div>
 
-        {assigned.length === 0
-          ? <div className="rounded-2xl border bg-white p-7 text-center text-sm text-slate-500">You have not accepted any jobs yet.</div>
-          : <div className="space-y-4">
-              {assigned.map((r: ServiceRequest) => (
-                <article key={r.id} className="rounded-2xl border bg-white p-5">
-                  <div className="flex flex-wrap justify-between gap-2">
-                    <b className="text-cyan-800">{r.category}</b>
-                    <span className="rounded-full bg-cyan-50 px-3 py-1 text-xs">{r.status}</span>
-                  </div>
-                  <p className="mt-2 text-sm text-slate-600">{r.description}</p>
-                  <p className="mt-3 text-xs text-slate-600"><b>Customer address:</b> {r.customerAddress}</p>
+            <span className={`rounded-full px-3 py-1 text-xs font-bold ${
+              jobsView === 'active' ? 'bg-cyan-50 text-cyan-800' : 'bg-emerald-50 text-emerald-800'
+            }`}>
+              {displayedJobs.length} {jobsView === 'active' ? 'active' : 'completed'}
+            </span>
+          </div>
 
-                  {r.customerLatitude !== null && r.customerLongitude !== null && (
-                    <div className="mt-3">
-                      <MapPreview lat={r.customerLatitude} lon={r.customerLongitude} />
-                      <a
-                        href={`https://www.google.com/maps/dir/?api=1&destination=${r.customerLatitude},${r.customerLongitude}${techLocation ? `&origin=${techLocation.lat},${techLocation.lon}` : ''}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="mt-2 inline-block text-sm font-bold text-cyan-800"
-                      >
-                        Navigate to customer ↗
-                      </a>
+          {displayedJobs.length === 0
+            ? <div className="rounded-2xl border bg-white p-7 text-center text-sm text-slate-500">
+                {jobsView === 'active'
+                  ? 'You have no active jobs right now.'
+                  : 'You have no completed jobs yet.'}
+              </div>
+            : <div className="space-y-4">
+                {displayedJobs.map((r: ServiceRequest) => (
+                  <article key={r.id} className="rounded-2xl border bg-white p-5">
+                    <div className="flex flex-wrap justify-between gap-2">
+                      <b className="text-cyan-800">{r.category}</b>
+                      <span className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                        r.status === 'Completed' ? 'bg-emerald-50 text-emerald-800' : 'bg-cyan-50 text-cyan-800'
+                      }`}>
+                        {r.status}
+                      </span>
                     </div>
-                  )}
 
-                  <div className="mt-4 flex flex-wrap gap-2">
-                    {r.status === 'Assigned' && (
-                      <Button disabled={busyId === r.id} onClick={() => changeStatus(r, 'In progress')}>
-                        {busyId === r.id ? 'Saving...' : 'Start job'}
-                      </Button>
+                    <p className="mt-2 text-sm text-slate-600">{r.description}</p>
+                    <p className="mt-3 text-xs text-slate-600"><b>Customer address:</b> {r.customerAddress}</p>
+
+                    <DiagnosisPanel diagnosis={r.diagnosis} compact />
+
+                    <div className="mt-4 rounded-xl border border-cyan-100 bg-cyan-50 p-4">
+                      <p className="text-sm font-bold text-cyan-900">Repair Cost Estimation</p>
+                      {r.estimatedCostMin !== null && r.estimatedCostMax !== null ? (
+                        <>
+                          <p className="mt-3 text-xs text-slate-600">Estimated total repair cost</p>
+                          <p className="mt-1 text-xl font-bold text-[#102a43]">
+                            ₹{r.estimatedCostMin.toLocaleString('en-IN')} – ₹{r.estimatedCostMax.toLocaleString('en-IN')}
+                          </p>
+                          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                            <div className="rounded-lg bg-white p-3">
+                              <p className="text-xs text-slate-500">Estimated parts cost</p>
+                              <p className="mt-1 font-bold text-[#102a43]">
+                                {r.estimatedPartsCost !== null ? `₹${r.estimatedPartsCost.toLocaleString('en-IN')}` : 'Not available'}
+                              </p>
+                            </div>
+                            <div className="rounded-lg bg-white p-3">
+                              <p className="text-xs text-slate-500">Estimated labour cost</p>
+                              <p className="mt-1 font-bold text-[#102a43]">
+                                {r.estimatedLabourCost !== null ? `₹${r.estimatedLabourCost.toLocaleString('en-IN')}` : 'Not available'}
+                              </p>
+                            </div>
+                          </div>
+                          <p className="mt-3 text-xs leading-relaxed text-slate-600">
+                            Preliminary estimate based on an illustrative sample dataset.
+                            Actual cost may vary after technician inspection. Final bill
+                            will be confirmed after the repair assessment.
+                          </p>
+                        </>
+                      ) : (
+                        <p className="mt-2 text-xs text-slate-600">Cost estimate unavailable for this request.</p>
+                      )}
+                    </div>
+
+                    {r.customerLatitude !== null && r.customerLongitude !== null && (
+                      <div className="mt-3">
+                        <MapPreview lat={r.customerLatitude} lon={r.customerLongitude} />
+                        <a
+                          href={`https://www.google.com/maps/dir/?api=1&destination=${r.customerLatitude},${r.customerLongitude}${techLocation ? `&origin=${techLocation.lat},${techLocation.lon}` : ''}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="mt-2 inline-block text-sm font-bold text-cyan-800"
+                        >
+                          Navigate to customer ↗
+                        </a>
+                      </div>
                     )}
-                    {r.status === 'In progress' && (
-                      <Button disabled={busyId === r.id} onClick={() => changeStatus(r, 'Completed')}>
-                        {busyId === r.id ? 'Saving...' : 'Mark completed'}
-                      </Button>
-                    )}
-                  </div>
-                </article>
-              ))}
-            </div>}
-      </section>
+
+                    <div className="mt-4 flex flex-wrap gap-2">
+                      {r.status === 'Assigned' && (
+                        <Button disabled={busyId === r.id} onClick={() => changeStatus(r, 'In progress')}>
+                          {busyId === r.id ? 'Saving...' : 'Start job'}
+                        </Button>
+                      )}
+
+                      {r.status === 'In progress' && (
+                        <div className="w-full rounded-xl border bg-slate-50 p-4">
+                          <label className="block text-xs font-semibold text-slate-700">
+                            Final repair bill amount (₹)
+                            <input
+                              type="number"
+                              min="1"
+                              step="0.01"
+                              value={finalBills[r.id] || ''}
+                              onChange={e => setFinalBills(old => ({ ...old, [r.id]: e.target.value }))}
+                              placeholder="Enter final amount"
+                              className="mt-2 h-11 w-full rounded-xl border bg-white px-3 text-sm"
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            disabled={busyId === r.id}
+                            onClick={() => completeJob(r)}
+                            className="mt-3 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-bold text-white disabled:opacity-50"
+                          >
+                            {busyId === r.id ? 'Saving...' : 'Save bill & mark completed'}
+                          </button>
+                          <p className="mt-2 text-[11px] text-slate-500">The customer can pay this final bill using the simulated demo payment option.</p>
+                        </div>
+                      )}
+
+                      {r.status === 'Completed' && r.finalBillAmount !== null && (
+                        <p className="w-full rounded-lg bg-emerald-50 p-3 text-xs text-emerald-800">
+                          Final bill: <b>₹{r.finalBillAmount.toLocaleString('en-IN')}</b> · Payment: <b>{r.paymentStatus}</b>
+                        </p>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>}
+        </section>
+      )}
     </>
   )
 }
@@ -880,7 +1655,9 @@ function AdminHome({ requests, technicians }: any) {
   return (
     <>
       <h1 className="text-2xl font-bold text-[#102a43]">Admin dashboard</h1>
-      <p className="mb-5 mt-1 text-sm text-slate-500">Monitor service requests and approved technicians. Technicians independently accept available jobs.</p>
+      <p className="mb-5 mt-1 text-sm text-slate-500">
+        Monitor service requests and approved technicians. Technicians independently accept available jobs.
+      </p>
 
       <div className="mb-5 grid gap-3 sm:grid-cols-3">
         {[
@@ -897,6 +1674,7 @@ function AdminHome({ requests, technicians }: any) {
 
       <section className="rounded-2xl border bg-white p-5">
         <h2 className="mb-4 text-lg font-bold text-[#102a43]">All customer requests</h2>
+
         {requests.length === 0
           ? <p className="py-8 text-center text-sm text-slate-500">No requests available.</p>
           : <div className="space-y-4">
@@ -906,15 +1684,71 @@ function AdminHome({ requests, technicians }: any) {
                     <b className="text-sm text-cyan-800">{r.category}</b>
                     <span className="text-xs font-semibold">{r.status}</span>
                   </div>
-                  <p className="mt-2 text-xs text-slate-600">Customer: {r.customer} · {r.email}</p>
+
+                  <p className="mt-2 text-xs text-slate-600">
+                    Customer: {r.customer} · {r.email}
+                  </p>
                   <p className="mt-2 text-xs text-slate-500">{r.description}</p>
-                  <p className="mt-2 text-xs text-slate-600"><b>Address:</b> {r.customerAddress || 'Not provided'}</p>
+                  <p className="mt-2 text-xs text-slate-600">
+                    <b>Address:</b> {r.customerAddress || 'Not provided'}
+                  </p>
+
                   {r.assignment && (
                     <p className="mt-2 text-xs font-semibold text-emerald-700">
                       Accepted by: {technicianName(r.assignment.technicianId)}
                     </p>
                   )}
-                  <p className="mt-2 text-xs">Diagnosis: {r.diagnosis.likelyFault}</p>
+                  {r.finalBillAmount !== null && (
+                    <div className="mt-3 rounded-lg bg-emerald-50 p-3 text-xs text-emerald-900">
+                      <p>Final bill: <b>₹{r.finalBillAmount.toLocaleString('en-IN')}</b></p>
+                      <p className="mt-1">Payment status: <b>{r.paymentStatus}</b></p>
+                      {r.paymentMethod && <p className="mt-1">Method: {r.paymentMethod}</p>}
+                      {r.paymentReference && <p className="mt-1">Reference: {r.paymentReference}</p>}
+                      {r.paidAt && <p className="mt-1">Paid at: {new Date(r.paidAt).toLocaleString()}</p>}
+                    </div>
+                  )}
+
+                  <DiagnosisPanel diagnosis={r.diagnosis} compact />
+
+                  <div className="mt-4 rounded-xl border border-cyan-100 bg-cyan-50 p-4">
+                    <p className="text-sm font-bold text-cyan-900">Repair Cost Estimation</p>
+
+                    {r.estimatedCostMin !== null && r.estimatedCostMax !== null ? (
+                      <>
+                        <div className="mt-3">
+                          <p className="text-xs text-slate-600">Estimated total repair cost</p>
+                          <p className="mt-1 text-xl font-bold text-[#102a43]">
+                            ₹{r.estimatedCostMin.toLocaleString('en-IN')} – ₹{r.estimatedCostMax.toLocaleString('en-IN')}
+                          </p>
+                        </div>
+
+                        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                          <div className="rounded-lg bg-white p-3">
+                            <p className="text-xs text-slate-500">Estimated parts cost</p>
+                            <p className="mt-1 font-bold text-[#102a43]">
+                              {r.estimatedPartsCost !== null ? `₹${r.estimatedPartsCost.toLocaleString('en-IN')}` : 'Not available'}
+                            </p>
+                          </div>
+
+                          <div className="rounded-lg bg-white p-3">
+                            <p className="text-xs text-slate-500">Estimated labour cost</p>
+                            <p className="mt-1 font-bold text-[#102a43]">
+                              {r.estimatedLabourCost !== null ? `₹${r.estimatedLabourCost.toLocaleString('en-IN')}` : 'Not available'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <p className="mt-3 text-xs leading-relaxed text-slate-600">
+                          Preliminary estimate based on an illustrative sample dataset.
+                          Actual cost may vary after technician inspection. Final bill
+                          will be confirmed after the repair assessment.
+                        </p>
+                      </>
+                    ) : (
+                      <p className="mt-2 text-xs text-slate-600">Cost estimate unavailable for this request.</p>
+                    )}
+                  </div>
+
                   {r.customerLatitude !== null && r.customerLongitude !== null && (
                     <a
                       href={`https://www.openstreetmap.org/?mlat=${r.customerLatitude}&mlon=${r.customerLongitude}#map=16/${r.customerLatitude}/${r.customerLongitude}`}
@@ -1082,7 +1916,7 @@ export function ServiceSenseApp() {
 
     const allowed: Record<UserRole, string[]> = {
       Customer: ['/customer/requests', '/customer/new-request'],
-      Technician: ['/technician'],
+      Technician: ['/technician', '/technician/jobs'],
       Administrator: ['/analytics', '/admin/approvals']
     }
 
@@ -1115,7 +1949,16 @@ export function ServiceSenseApp() {
   if (profile.role === 'Customer') {
     if (path.startsWith('/customer/requests/')) {
       const id = decodeURIComponent(path.split('/').pop() || '')
-      return <Layout profile={profile}><RequestDetails request={requests.find(r => r.id === id)} /></Layout>
+      return <Layout profile={profile}>
+        <RequestDetails
+          request={requests.find(r => r.id === id)}
+          refresh={() => refreshData(profile.role)}
+        />
+      </Layout>
+    }
+
+    if (path === '/customer/requests') {
+      return <Layout profile={profile}><RequestList requests={requests} /></Layout>
     }
 
     return <Layout profile={profile}>
@@ -1133,6 +1976,7 @@ export function ServiceSenseApp() {
         profile={profile}
         requests={requests}
         refresh={() => refreshData(profile.role)}
+        view={path === '/technician/jobs' ? 'jobs' : 'available'}
       />
     </Layout>
   }
